@@ -45,32 +45,36 @@ function esc(s) {
 }
 function valueOf(p) { return metric === 'units' ? p[UNITS] : 1; }
 
-// Point radius (px) for a unit count at a zoom level. The map's paint
-// expression is built from the same stops, so the legend's size key matches.
-// Stops are on sqrt(units): 1, 16, 100, 900 and ~9,000 units.
-var SIZE_STOPS = [1, 4, 10, 30, 95];
-var RADII = { 10: [1.2, 2.2, 4.5, 10, 20], 15: [3.5, 6, 11, 24, 46] };
+// Point radius (px) for a unit count at a zoom level.
+// Proportional-symbol scaling: circle AREA is proportional to units
+// (radius = maxRadius * sqrt(units / cap)), the cartographic standard, so a
+// 400-unit dot has 4x the ink of a 100-unit dot. The data is very skewed
+// (median ~8 units, a few buildings over 8,000), so the scale is capped at a
+// high percentile (config.sizeScale.capPercentile, set from the data at load):
+// buildings above the cap all get the largest dot. A minimum radius keeps
+// tiny buildings visible. Zooms between 10 and 15 blend the two radii.
+var SIZE_CAP = 200; // replaced with the data's percentile when it loads
+var RMAX = config.sizeScale.maxRadius, RMIN = config.sizeScale.minRadius;
 function radiusAt(units, zoom) {
-  var s = Math.sqrt(Math.max(units, 1));
-  function at(r) {
-    for (var i = 1; i < SIZE_STOPS.length; i++) {
-      if (s <= SIZE_STOPS[i]) {
-        var t = (s - SIZE_STOPS[i - 1]) / (SIZE_STOPS[i] - SIZE_STOPS[i - 1]);
-        return r[i - 1] + (r[i] - r[i - 1]) * t;
-      }
-    }
-    return r[r.length - 1];
-  }
+  var f = Math.sqrt(Math.min(Math.max(units, 0), SIZE_CAP) / SIZE_CAP);
+  function at(z) { return Math.max(RMIN[z], RMAX[z] * f); }
   var t = Math.min(1, Math.max(0, (zoom - 10) / 5));
-  return at(RADII[10]) + (at(RADII[15]) - at(RADII[10])) * t;
+  return at(10) + (at(15) - at(10)) * t;
 }
 function radiusExpression() {
-  function stops(r) {
-    var e = ['interpolate', ['linear'], ['sqrt', ['max', ['get', SIZE], 1]]];
-    SIZE_STOPS.forEach(function (s, i) { e.push(s, r[i]); });
-    return e;
-  }
-  return ['interpolate', ['linear'], ['zoom'], 10, stops(RADII[10]), 15, stops(RADII[15])];
+  var f = ['sqrt', ['/', ['min', ['max', ['get', SIZE], 0], SIZE_CAP], SIZE_CAP]];
+  function at(z) { return ['max', RMIN[z], ['*', RMAX[z], f]]; }
+  return ['interpolate', ['linear'], ['zoom'], 10, at(10), 15, at(15)];
+}
+// The cap: the given percentile of the size field, rounded to a round number
+// (e.g. 202 -> 200) so the legend reads cleanly.
+function setSizeCap(rows) {
+  var v = rows.map(function (p) { return p[SIZE]; }).filter(function (x) { return x > 0; })
+    .sort(function (a, b) { return a - b; });
+  if (!v.length) return;
+  var q = v[Math.min(v.length - 1, Math.floor(v.length * config.sizeScale.capPercentile / 100))];
+  var mag = Math.pow(10, Math.floor(Math.log10(q)));
+  SIZE_CAP = Math.max(1, Math.round(q / mag * 2) / 2 * mag); // nearest half-magnitude: 150, 200, 250...
 }
 
 
@@ -251,14 +255,14 @@ function buildPanel() {
   }
   document.getElementById('title').textContent = config.title;
   document.title = config.title;
-  document.getElementById('subtitle').textContent = config.subtitle;
-  document.getElementById('footer').textContent = config.footer;
+  // innerHTML so the config text can use simple tags like <i>, <b> or <a>.
+  document.getElementById('subtitle').innerHTML = config.subtitle;
+  document.getElementById('footer').innerHTML = config.footer;
 
   document.getElementById('filters').innerHTML = FILTERS.map(function (g) {
     return '<section class="filter" data-field="' + g.field + '">' +
-      '<div class="filter-head"><h2>' + esc(g.label) + '</h2>' +
-      '<span class="bulk"><button type="button" data-all="1">Show all</button></span></div>' +
-      '<p class="hint">' + esc(g.hint || 'Click a type (or its bar) to show only that type. Click more to add them; click a selected one again to remove it.') + '</p>' +
+      '<h2>' + esc(g.label) + '</h2>' +
+      '<p class="hint">' + esc(g.hint || 'Click below to filter buildings by category.') + '</p>' +
       '<div class="options" role="group" aria-label="' + esc(g.label) + '">' + optionsHTML(g) + '</div>' +
       '<div class="chart-wrap" style="height:' + (g.categories.length * CHART_ROW + 8) + 'px"><canvas></canvas></div>' +
       '</section>';
@@ -291,13 +295,6 @@ function buildPanel() {
     var field = sec.dataset.field, g = FILTERS.find(function (x) { return x.field === field; });
     sec.querySelectorAll('.opt[data-value]').forEach(function (b) {
       b.addEventListener('click', function () { toggle(field, b.dataset.value); });
-    });
-    // Show all
-    sec.querySelectorAll('.bulk button').forEach(function (b) {
-      b.addEventListener('click', function () {
-        selected[field] = new Set(b.dataset.all === '1' ? g.categories.map(function (c) { return c.value; }) : []);
-        update();
-      });
     });
     // Group heading: same rules as one option, for the whole group.
     sec.querySelectorAll('.opt[data-group]').forEach(function (b) {
@@ -583,7 +580,10 @@ function updateChips() {
 // 5. Legend: colors (clickable, filters the map) and sizes
 // ---------------------------------------------------------------------
 
-var SIZE_KEY = [10, 100, 1000]; // units shown in the size key
+// Units shown in the size key: two reference sizes plus the cap ("200+").
+function sizeKeyValues() {
+  return [10, Math.round(SIZE_CAP / 4), SIZE_CAP].filter(function (v, i, a) { return a.indexOf(v) === i; });
+}
 
 function buildLegend() {
   var legend = document.getElementById('legend');
@@ -602,11 +602,12 @@ function buildLegend() {
   map.on('zoomend', updateSizeKey);
 }
 function updateSizeKey() {
-  var z = map.getZoom();
-  var max = radiusAt(SIZE_KEY[SIZE_KEY.length - 1], z);
-  document.querySelector('#legend .size-key').innerHTML = SIZE_KEY.map(function (u) {
+  var z = map.getZoom(), keys = sizeKeyValues();
+  var max = radiusAt(SIZE_CAP, z);
+  document.querySelector('#legend .size-key').innerHTML = keys.map(function (u) {
     var r = radiusAt(u, z);
-    return '<span class="size"><i style="width:' + 2 * r + 'px;height:' + 2 * r + 'px;margin:' + (max - r) + 'px 0"></i>' + fmt.format(u) + '</span>';
+    return '<span class="size"><i style="width:' + 2 * r + 'px;height:' + 2 * r + 'px;margin:' + (max - r) + 'px 0"></i>' +
+      fmt.format(u) + (u === SIZE_CAP ? '+' : '') + '</span>';
   }).join('');
 }
 function updateLegend() {
@@ -666,6 +667,7 @@ Promise.all([dataReady, mapReady]).then(function (out) {
   allRows = geo.features.map(function (f) { return f.properties; });
 
   hideOutsideLabels();
+  setSizeCap(allRows);
   addPoints(geo);
   addPopups();
   buildLegend();

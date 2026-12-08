@@ -15,7 +15,7 @@ var config = {
   logoLink: 'https://chpcny.org',
 
   title: 'Rent-Stabilized Buildings in NYC',
-  subtitle: 'Each point is a building with rent-stabilized units, shaded by building type and sized by total units. Use the toggles to filter the map by building type.',
+  subtitle: 'Each point is a building with rent-stabilized units, shaded by building type and sized by number of <i>stabilized</i> units. Use the toggles to filter the map by building type.',
   footer: 'Source: CHPC analysis of rent-stabilized building data.',
 
   // Total units in the building (totals, charts, popup).
@@ -23,6 +23,17 @@ var config = {
   // Point size: rent-stabilized (registered) units in the building.
   sizeField: 'registered_units',
   sizeLabel: 'Stabilized units',
+
+  // Point size: circle area is proportional to stabilized units, capped at
+  // this percentile of the data (computed when it loads; ~200 units), so a
+  // few 1,000+ unit buildings don't swamp the map. Buildings above the cap
+  // all get the largest dot. Radii in px at zoom 10 (whole city) and 15
+  // (a few blocks); zooms in between blend them.
+  sizeScale: {
+    capPercentile: 99,
+    maxRadius: { 10: 9, 15: 22 },
+    minRadius: { 10: 1.2, 15: 3 }
+  },
 
   // Building size slider (filters on total units, unitsField). Stops are
   // the handle positions; the last one means "and up".
