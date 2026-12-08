@@ -1,0 +1,47 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Rent-Stabilized Buildings in NYC</title>
+  <link href="https://api.mapbox.com/mapbox-gl-js/v3.8.0/mapbox-gl.css" rel="stylesheet">
+  <link href="./style.css" rel="stylesheet">
+</head>
+<body>
+  <!-- Full-screen map -->
+  <div id="map"></div>
+
+  <!-- Side panel: title, totals, filter toggles with charts. Filled in by app.js -->
+  <aside id="sidebar" class="panel">
+    <header class="side-head">
+      <div id="brand"></div>
+      <h1 id="title"></h1>
+      <p id="subtitle"></p>
+    </header>
+
+    <div id="stats" class="stats" aria-live="polite"></div>
+
+    <div class="metric-row">
+      <span>Charts show</span>
+      <div class="toggle" id="metric-toggle">
+        <button type="button" data-metric="units" class="on">Units</button>
+        <button type="button" data-metric="bldgs">Buildings</button>
+      </div>
+      <button type="button" id="reset" class="reset-btn">Reset</button>
+    </div>
+
+    <div id="filters"></div>
+
+    <p id="footer" class="footer"></p>
+  </aside>
+
+  <!-- Legend (top right): point colors and sizes -->
+  <div id="legend" class="panel"></div>
+
+  <!-- Libraries, then settings, then the app -->
+  <script src="https://api.mapbox.com/mapbox-gl-js/v3.8.0/mapbox-gl.js"></script>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/Chart.js/4.4.1/chart.umd.min.js"></script>
+  <script src="./config.js"></script>
+  <script src="./app.js"></script>
+</body>
+</html>
