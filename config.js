@@ -39,9 +39,8 @@ var config = {
     minRadius: { 10: 1.2, 15: 3 }
   },
 
-  // Point shading: HPD housing-code violations PER UNIT: the sum of the
-  // `fields` below (classes A, B, C and I) divided by total units
-  // (unitsField). Each bin starts at `min`; the last bin means "and up".
+  // Point shading: HPD housing-code violations PER UNIT (perUnitField,
+  // hmc_per_unit in the data: classes A + B + C divided by total units). Each bin starts at `min`; the last bin means "and up".
   // Bins follow the data: about a third of buildings have none, the median
   // is ~0.15 per unit, and ~1 in 8 have 2+ per unit. Colors run muted tan
   // through yellow and orange to bright red, so the worst are the reddest.
@@ -49,8 +48,11 @@ var config = {
   violations: {
     label: 'HPD violations per unit',
     hint: 'Click below to filter buildings by violations per unit.',
-    fields: ['hmc_class_a', 'hmc_class_b', 'hmc_class_c', 'hmc_class_i'],
-    classLabels: { hmc_class_c: 'C', hmc_class_b: 'B', hmc_class_a: 'A', hmc_class_i: 'I' },
+    // Violations per unit, straight from the data (sets the color).
+    perUnitField: 'hmc_per_unit',
+    // Violation counts by class (added up for the popup's total).
+    fields: ['hmc_class_a', 'hmc_class_b', 'hmc_class_c'],
+    classLabels: { hmc_class_c: 'C', hmc_class_b: 'B', hmc_class_a: 'A' },
     // Hide buildings with no violations from the map (and the legend) while
     // shading by violations. Totals and charts still count them. Set to
     // false to draw them in the "None" color.

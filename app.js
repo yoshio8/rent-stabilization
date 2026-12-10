@@ -33,9 +33,10 @@ var SIZE = config.sizeField || UNITS; // point size
 function fullLabel(c) { return c.group ? c.group + ', ' + c.label : c.label; }
 config.color.categories.forEach(function (c) { COLOR_OF[c.value] = c.color; COLOR_LABEL[c.value] = fullLabel(c); });
 
-// Violation shading. Fields added at load: VIOL (sum of
-// config.violations.fields) and VIOL_PU (VIOL per total unit), which sets the color.
-var VIOL_CFG = config.violations, VIOL = 'viol_total', VIOL_PU = 'viol_per_unit';
+// Violation shading. VIOL_PU (violations per unit, from the data:
+// config.violations.perUnitField) sets the color. VIOL (sum of
+// config.violations.fields) is added at load for the popup.
+var VIOL_CFG = config.violations, VIOL = 'viol_total', VIOL_PU = (VIOL_CFG && VIOL_CFG.perUnitField) || 'viol_per_unit';
 var shadeBy = VIOL_CFG ? (config.shadeBy || 'violations') : 'type';
 function violBin(n) {
   var bins = VIOL_CFG.bins, b = bins[0];
@@ -274,7 +275,8 @@ function popupHTML(p) {
     row('Stabilized units', fmt.format(+p.registered_units || 0)) +
     row('Share stabilized', share != null && share !== '' ? Math.round(+share) + '%' : '–') +
     row('Year built', +p.year_built ? Math.round(+p.year_built) : 'Unknown') +
-    row('Regulation', regCat ? regCat.label : (p.reg_cat || '–')) +
+    (p.reg_cat != null ? row('Regulation', regCat ? regCat.label : p.reg_cat)
+      : row('Building type', COLOR_LABEL[p[COLOR_FIELD]] || '–')) +
     viol +
     '</table>';
 }
@@ -752,11 +754,14 @@ Promise.all([dataReady, mapReady]).then(function (out) {
   geo.features.forEach(function (f) {
     var p = f.properties;
     p[UNITS] = +p[UNITS] || 0;
-    p.registered_units = +p.registered_units || 0;
+    // Stabilized units: registered_units if the data has it, otherwise
+    // total units x share stabilized (pct_rent_stab_clean).
+    p.registered_units = p.registered_units != null ? +p.registered_units || 0
+      : Math.round(p[UNITS] * (+p.pct_rent_stab_clean || 0) / 100);
     p[SIZE] = +p[SIZE] || 0;
     if (VIOL_CFG) {
       p[VIOL] = VIOL_CFG.fields.reduce(function (t, f) { return t + (+p[f] || 0); }, 0);
-      p[VIOL_PU] = p[UNITS] > 0 ? p[VIOL] / p[UNITS] : 0;
+      p[VIOL_PU] = p[VIOL_PU] != null ? +p[VIOL_PU] || 0 : (p[UNITS] > 0 ? p[VIOL] / p[UNITS] : 0);
       p[VIOL_BIN] = violBin(p[VIOL_PU]).label;
     }
   });
