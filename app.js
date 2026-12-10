@@ -33,6 +33,34 @@ var SIZE = config.sizeField || UNITS; // point size
 function fullLabel(c) { return c.group ? c.group + ', ' + c.label : c.label; }
 config.color.categories.forEach(function (c) { COLOR_OF[c.value] = c.color; COLOR_LABEL[c.value] = fullLabel(c); });
 
+// Violation shading. Fields added at load: VIOL (sum of
+// config.violations.fields) and VIOL_PU (VIOL per total unit), which sets the color.
+var VIOL_CFG = config.violations, VIOL = 'viol_total', VIOL_PU = 'viol_per_unit';
+var shadeBy = VIOL_CFG ? (config.shadeBy || 'violations') : 'type';
+function violBin(n) {
+  var bins = VIOL_CFG.bins, b = bins[0];
+  bins.forEach(function (x) { if (n >= x.min) b = x; });
+  return b;
+}
+// Map paint color for the current shading.
+function shadeExpression() {
+  if (shadeBy === 'violations') {
+    var e = ['step', ['get', VIOL_PU], VIOL_CFG.bins[0].color];
+    VIOL_CFG.bins.slice(1).forEach(function (b) { e.push(b.min, b.color); });
+    return e;
+  }
+  var color = ['match', ['get', COLOR_FIELD]];
+  config.color.categories.forEach(function (c) { color.push(c.value, c.color); });
+  color.push('#808183'); // anything not listed in config.color
+  return color;
+}
+// Buildings with no violations are left off the map while shading by
+// violations (config.violations.hideNone). Totals and charts still count them.
+function hidingNone() { return shadeBy === 'violations' && VIOL_CFG.hideNone; }
+function shadeColor(p) {
+  return shadeBy === 'violations' ? violBin(p[VIOL_PU]).color : (COLOR_OF[p[COLOR_FIELD]] || '#808183');
+}
+
 var fmt = new Intl.NumberFormat('en-US');
 var pct = new Intl.NumberFormat('en-US', { style: 'percent', maximumFractionDigits: 0 });
 var allRows = [];          // every building's properties, once loaded
@@ -61,7 +89,11 @@ function radiusAt(units, zoom) {
   var t = Math.min(1, Math.max(0, (zoom - 10) / 5));
   return at(10) + (at(15) - at(10)) * t;
 }
+// config.sizeScale.uniform: every building gets the same dot (radius
+// uniformRadius at zoom 10 and 15), and the size key is hidden.
+var UNIFORM = config.sizeScale.uniform ? config.sizeScale.uniformRadius : null;
 function radiusExpression() {
+  if (UNIFORM) return ['interpolate', ['linear'], ['zoom'], 10, UNIFORM[10], 15, UNIFORM[15]];
   var f = ['sqrt', ['/', ['min', ['max', ['get', SIZE], 0], SIZE_CAP], SIZE_CAP]];
   function at(z) { return ['max', RMIN[z], ['*', RMAX[z], f]]; }
   return ['interpolate', ['linear'], ['zoom'], 10, at(10), 15, at(15)];
@@ -87,12 +119,26 @@ function setSizeCap(rows) {
 
 // Toggle groups in the side panel. 'color' in config.filters means the
 // point-color field (overall_cat_legacy), using config.color's categories.
-var FILTERS = (config.filters || []).map(function (f) { return f === 'color' ? config.color : f; });
+// 'violations' means the violations-per-unit bins (config.violations), as a
+// category field (VIOL_BIN) added to each building at load.
+var VIOL_BIN = 'viol_bin';
+var VIOL_GROUP = VIOL_CFG && {
+  field: VIOL_BIN, label: VIOL_CFG.label, hint: VIOL_CFG.hint,
+  categories: VIOL_CFG.bins.map(function (b) { return { value: b.label, label: b.label, color: b.color }; })
+};
+var FILTERS = (config.filters || []).map(function (f) {
+  return f === 'color' ? config.color : f === 'violations' ? VIOL_GROUP : f;
+}).filter(Boolean);
 // Every toggleable field: the panel groups, plus the color field (also
 // toggled from the legend) if the panel doesn't already have it.
-var GROUPS = FILTERS.some(function (g) { return g.field === COLOR_FIELD; }) ? FILTERS : FILTERS.concat([config.color]);
+var GROUPS = FILTERS.slice();
+[config.color, VIOL_GROUP].forEach(function (g) {
+  if (g && !GROUPS.some(function (x) { return x.field === g.field; })) GROUPS.push(g);
+});
+// The group the legend shows (and toggles): what the map is shaded by.
+function legendGroup() { return shadeBy === 'violations' ? VIOL_GROUP : config.color; }
 // Fields listed in the building popup (the color field is its title).
-var DETAILS = FILTERS.concat(config.extraFilters || []).filter(function (g) { return g.field !== COLOR_FIELD; });
+var DETAILS = FILTERS.concat(config.extraFilters || []).filter(function (g) { return g.field !== COLOR_FIELD && g.field !== VIOL_BIN; });
 var selected = {};
 // Building size slider: stops along the track (total units, config.sizeSlider).
 // The span between the two handles is inclusive; the last stop means
@@ -127,6 +173,7 @@ function mapFilter() {
   var f = ['all'], lo = sizeMin(), hi = sizeMax();
   if (lo != null) f.push(['>=', ['get', UNITS], lo]);
   if (hi != null) f.push(['<=', ['get', UNITS], hi]);
+  if (hidingNone()) f.push(['>', ['get', VIOL], 0]);
   GROUPS.forEach(function (g) {
     if (isPartial(g)) f.push(['in', ['get', g.field], ['literal', Array.from(selected[g.field])]]);
   });
@@ -191,19 +238,15 @@ function setMapPadding() {
 
 function addPoints(geo) {
   map.addSource('bldgs', { type: 'geojson', data: geo });
-  var color = ['match', ['get', COLOR_FIELD]];
-  config.color.categories.forEach(function (c) { color.push(c.value, c.color); });
-  color.push('#808183'); // anything not listed in config.color
   map.addLayer({
     id: 'bldgs', type: 'circle', source: 'bldgs',
-    layout: { 'circle-sort-key': ['-', 0, ['get', SIZE]] }, // big points drawn under small ones
+    // Sized dots: big points drawn under small ones. Same-size dots: the most
+    // violations per unit drawn on top.
+    layout: { 'circle-sort-key': UNIFORM && VIOL_CFG ? ['get', VIOL_PU] : ['-', 0, ['get', SIZE]] },
     paint: {
-      'circle-color': color,
+      'circle-color': shadeExpression(),
       'circle-radius': radiusExpression(),
-      'circle-opacity': POINT_OPACITY,
-      'circle-stroke-color': INK.pointStroke,
-      'circle-stroke-width': ['interpolate', ['linear'], ['zoom'], 10, 0.3, 15, 0.8],
-      'circle-stroke-opacity': POINT_OPACITY
+      'circle-opacity': POINT_OPACITY
     }
   });
 }
@@ -215,7 +258,16 @@ function popupHTML(p) {
   var reg = DETAILS.find(function (g) { return g.field === 'reg_cat'; });
   var regCat = reg && reg.categories.find(function (c) { return c.value === p.reg_cat; });
   var share = p.pct_rent_stab_clean;
-  return '<div class="pop-title"><span class="dot" style="background:' + (COLOR_OF[p[COLOR_FIELD]] || '#808183') + '"></span>' +
+  var viol = '';
+  if (VIOL_CFG) {
+    var parts = Object.keys(VIOL_CFG.classLabels).map(function (f) {
+      return 'Class ' + VIOL_CFG.classLabels[f] + ': ' + fmt.format(+p[f] || 0);
+    });
+    viol = '<tr><th>' + esc(VIOL_CFG.label) + '</th><td>' + (+p[VIOL_PU]).toFixed(2) + '</td></tr>' +
+      '<tr><th>HPD violations</th><td>' + fmt.format(p[VIOL]) +
+      (p[VIOL] ? '<div class="pop-sub">' + esc(parts.join(' · ')) + '</div>' : '') + '</td></tr>';
+  }
+  return '<div class="pop-title"><span class="dot" style="background:' + shadeColor(p) + '"></span>' +
     esc(p.address_clean || 'Address unknown') + '</div>' +
     '<table>' +
     row('Total units', fmt.format(p[UNITS])) +
@@ -223,6 +275,7 @@ function popupHTML(p) {
     row('Share stabilized', share != null && share !== '' ? Math.round(+share) + '%' : '–') +
     row('Year built', +p.year_built ? Math.round(+p.year_built) : 'Unknown') +
     row('Regulation', regCat ? regCat.label : (p.reg_cat || '–')) +
+    viol +
     '</table>';
 }
 function addPopups() {
@@ -259,13 +312,21 @@ function buildPanel() {
   document.getElementById('subtitle').innerHTML = config.subtitle;
   document.getElementById('footer').innerHTML = config.footer;
 
+  // Each filter group is an accordion section: a header button (name, what's
+  // selected, chevron) that opens a body with the options and chart.
+  var open = config.openFilters || [FILTERS[0] && FILTERS[0].field];
   document.getElementById('filters').innerHTML = FILTERS.map(function (g) {
-    return '<section class="filter" data-field="' + g.field + '">' +
-      '<h2>' + esc(g.label) + '</h2>' +
+    var isOpen = open.indexOf(g.field) >= 0 || open.indexOf(g === config.color ? 'color' : g === VIOL_GROUP ? 'violations' : '') >= 0;
+    var bodyId = 'acc-' + g.field;
+    return '<section class="filter' + (isOpen ? ' open' : '') + '" data-field="' + g.field + '">' +
+      '<button type="button" class="acc-head" aria-expanded="' + isOpen + '" aria-controls="' + bodyId + '">' +
+      '<span class="acc-title">' + esc(g.label) + '</span><span class="acc-state"></span>' +
+      '<span class="acc-chev" aria-hidden="true"></span></button>' +
+      '<div class="acc-body" id="' + bodyId + '"' + (isOpen ? '' : ' hidden') + '>' +
       '<p class="hint">' + esc(g.hint || 'Click below to filter buildings by category.') + '</p>' +
       '<div class="options" role="group" aria-label="' + esc(g.label) + '">' + optionsHTML(g) + '</div>' +
       '<div class="chart-wrap" style="height:' + (g.categories.length * CHART_ROW + 8) + 'px"><canvas></canvas></div>' +
-      '</section>';
+      '</div></section>';
   }).join('') +
     '<section class="slider-sec">' +
     '<h2>' + esc((config.sizeSlider && config.sizeSlider.label) || 'Building size') + '</h2>' +
@@ -293,6 +354,16 @@ function buildPanel() {
 
   document.querySelectorAll('.filter').forEach(function (sec) {
     var field = sec.dataset.field, g = FILTERS.find(function (x) { return x.field === field; });
+    // Open / close the section. Charts in a closed section have no size, so
+    // resize on opening.
+    var head = sec.querySelector('.acc-head'), body = sec.querySelector('.acc-body');
+    head.addEventListener('click', function () {
+      var open = body.hidden;
+      body.hidden = !open;
+      sec.classList.toggle('open', open);
+      head.setAttribute('aria-expanded', String(open));
+      if (open && charts[field]) charts[field].resize();
+    });
     sec.querySelectorAll('.opt[data-value]').forEach(function (b) {
       b.addEventListener('click', function () { toggle(field, b.dataset.value); });
     });
@@ -557,6 +628,8 @@ function updateChips() {
     var g = FILTERS.find(function (x) { return x.field === sec.dataset.field; });
     var filtered = isPartial(g);
     sec.querySelector('.options').classList.toggle('filtered', filtered);
+    sec.querySelector('.acc-state').textContent = filtered ? s.size + ' of ' + g.categories.length + ' selected' : 'All';
+    sec.classList.toggle('is-filtered', filtered);
     function set(b, state) { // state: 'true' | 'false' | 'mixed'
       b.classList.toggle('on', state === 'true');
       b.classList.toggle('mixed', state === 'mixed');
@@ -587,21 +660,39 @@ function sizeKeyValues() {
 
 function buildLegend() {
   var legend = document.getElementById('legend');
-  legend.innerHTML = '<div class="legend-title">' + esc(config.color.label) + '</div>' +
-    config.color.categories.map(function (c) {
-      return '<button type="button" class="row on" aria-pressed="true" data-value="' + esc(c.value) + '">' +
-        '<span class="dot" style="background:' + c.color + '"></span><span class="name">' + esc(fullLabel(c)) + '</span>' +
-        '<span class="count"></span></button>';
-    }).join('') +
-    '<div class="legend-title size-title">' + esc(config.sizeLabel || 'Units') + '</div><div class="size-key"></div>' +
-    '<div class="note">Click a type to show only it; click others to add them. Click a building for details.</div>';
-  legend.querySelectorAll('.row').forEach(function (b) {
-    b.addEventListener('click', function () { toggle(COLOR_FIELD, b.dataset.value); });
+  var byViol = shadeBy === 'violations';
+  var lg = legendGroup();
+  var rows = lg.categories.map(function (c, i) {
+    if (byViol && hidingNone() && VIOL_CFG.bins[i].min === 0) return ''; // "None" isn't on the map
+    return '<button type="button" class="row on" aria-pressed="true" data-value="' + esc(c.value) + '">' +
+      '<span class="dot" style="background:' + c.color + '"></span><span class="name">' + esc(fullLabel(c)) + '</span>' +
+      '<span class="count"></span></button>';
+  }).join('');
+  legend.innerHTML =
+    (VIOL_CFG ? '<div class="shade-row"><span>Shade by</span><div class="toggle" id="shade-toggle">' +
+      '<button type="button" data-shade="violations"' + (byViol ? ' class="on"' : '') + '>Violations</button>' +
+      '<button type="button" data-shade="type"' + (byViol ? '' : ' class="on"') + '>Type</button></div></div>' : '') +
+    '<div class="legend-title">' + esc(byViol ? VIOL_CFG.label : config.color.label) + '</div>' + rows +
+    (UNIFORM ? '' : '<div class="legend-title size-title">' + esc(config.sizeLabel || 'Units') + '</div><div class="size-key"></div>') +
+    '<div class="note">' + (byViol && hidingNone() ? 'Buildings with no violations are hidden. ' : '') +
+    'Click a row to show only it; click others to add them. Click a building for details.</div>';
+  legend.querySelectorAll('button.row').forEach(function (b) {
+    b.addEventListener('click', function () { toggle(lg.field, b.dataset.value); });
+  });
+  legend.querySelectorAll('#shade-toggle button').forEach(function (b) {
+    b.addEventListener('click', function () {
+      if (shadeBy === b.dataset.shade) return;
+      shadeBy = b.dataset.shade;
+      map.setPaintProperty('bldgs', 'circle-color', shadeExpression());
+      map.setFilter('bldgs', mapFilter());
+      buildLegend();
+      updateLegend();
+    });
   });
   updateSizeKey();
-  map.on('zoomend', updateSizeKey);
 }
 function updateSizeKey() {
+  if (UNIFORM) return;
   var z = map.getZoom(), keys = sizeKeyValues();
   var max = radiusAt(SIZE_CAP, z);
   document.querySelector('#legend .size-key').innerHTML = keys.map(function (u) {
@@ -611,12 +702,12 @@ function updateSizeKey() {
   }).join('');
 }
 function updateLegend() {
-  var counts = {};
+  var f = legendGroup().field, counts = {};
   allRows.forEach(function (p) {
-    if (passes(p, COLOR_FIELD)) counts[p[COLOR_FIELD]] = (counts[p[COLOR_FIELD]] || 0) + valueOf(p);
+    if (passes(p, f)) counts[p[f]] = (counts[p[f]] || 0) + valueOf(p);
   });
   document.querySelectorAll('#legend .row').forEach(function (b) {
-    var on = selected[COLOR_FIELD].has(b.dataset.value);
+    var on = selected[f].has(b.dataset.value);
     b.classList.toggle('on', on);
     b.setAttribute('aria-pressed', String(on));
     b.querySelector('.count').textContent = fmt.format(Math.round(counts[b.dataset.value] || 0));
@@ -663,6 +754,11 @@ Promise.all([dataReady, mapReady]).then(function (out) {
     p[UNITS] = +p[UNITS] || 0;
     p.registered_units = +p.registered_units || 0;
     p[SIZE] = +p[SIZE] || 0;
+    if (VIOL_CFG) {
+      p[VIOL] = VIOL_CFG.fields.reduce(function (t, f) { return t + (+p[f] || 0); }, 0);
+      p[VIOL_PU] = p[UNITS] > 0 ? p[VIOL] / p[UNITS] : 0;
+      p[VIOL_BIN] = violBin(p[VIOL_PU]).label;
+    }
   });
   allRows = geo.features.map(function (f) { return f.properties; });
 
@@ -671,6 +767,7 @@ Promise.all([dataReady, mapReady]).then(function (out) {
   addPoints(geo);
   addPopups();
   buildLegend();
+  map.on('zoomend', updateSizeKey);
   update();
 }).catch(function (err) {
   console.error(err);

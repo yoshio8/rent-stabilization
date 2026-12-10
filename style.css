@@ -58,9 +58,19 @@ button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 .toggle button.on { background: var(--control-on); color: var(--text); }
 
 /* ---------- Filter groups: toggle chips + chart ---------- */
-.filter { padding: 12px 0 4px; border-top: 1px solid var(--line); margin-top: 10px; }
-.filter h2 { margin: 0 0 8px; font-size: 12px; font-weight: 600; color: var(--muted);
-  text-transform: uppercase; letter-spacing: .05em; }
+.filter { border-top: 1px solid var(--line); margin-top: 10px; }
+.filter + .filter { margin-top: 0; }
+/* Accordion header: name, what's selected ("All" / "2 of 6 selected"), chevron */
+.acc-head { display: flex; align-items: center; gap: 10px; width: 100%; padding: 12px 4px; margin: 0;
+  background: none; border: 0; color: var(--text); cursor: pointer; text-align: left; }
+.acc-head:hover { background: var(--control); }
+.acc-title { flex: 1; font-size: 12px; font-weight: 600; text-transform: uppercase; letter-spacing: .05em; }
+.acc-state { font-size: 11.5px; color: var(--muted); white-space: nowrap; }
+.filter.is-filtered .acc-state { color: var(--accent); }
+.acc-chev { flex: none; width: 8px; height: 8px; margin: 0 4px 3px 2px; border-right: 1.5px solid var(--muted);
+  border-bottom: 1.5px solid var(--muted); transform: rotate(45deg); transition: transform .15s; }
+.filter.open .acc-chev { transform: rotate(-135deg); margin-bottom: -3px; }
+.acc-body { padding: 0 0 10px; }
 /* Option list: selectable rows (not checkboxes). Each row is a light
    button with the type's color swatch; hovering shows what a click does
    ("Show only" / "Add" / "Remove"). Once some rows are picked
@@ -90,8 +100,6 @@ button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
   border-left: 1px solid var(--line); border-bottom: 1px solid var(--line); width: 10px;
   border-bottom-left-radius: 4px; }                              /* guide line + tick */
 .opt.sub + .opt:not(.sub) { margin-top: 2px; }
-/* Heading, and a one-line hint below it */
-.filter > h2 { margin-bottom: 2px; }
 .hint { margin: 0 0 8px; font-size: 12px; color: var(--muted); }
 .chart-wrap { position: relative; }
 
@@ -142,13 +150,17 @@ button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
   background: none; border: 0; border-radius: 4px; color: var(--text); font-size: 12.5px; text-align: left;
   cursor: pointer; transition: opacity .2s; }
 #legend .row:hover { background: var(--control); }
-#legend .row:not(.on) { opacity: .35; }
+#legend .row:not(.on):not(.key) { opacity: .35; } /* switched-off types; the violation key never fades */
 #legend .row .name { flex: 1; }
 #legend .row .count { color: var(--muted); font-size: 11.5px; font-variant-numeric: tabular-nums; }
 .dot { display: inline-block; width: 10px; height: 10px; border-radius: 50%; flex: none; }
 .size-key { display: flex; align-items: center; gap: 14px; color: var(--muted); font-size: 11.5px; }
 .size-key .size { display: flex; align-items: center; gap: 5px; }
 .size-key i { display: block; border-radius: 50%; border: 1px solid #c9d0d8; }
+/* Shade-by switch, and violation key rows (not clickable) */
+.shade-row { display: flex; align-items: center; justify-content: space-between; gap: 8px;
+  margin-bottom: 8px; color: var(--muted); font-size: 11.5px; }
+.pop-sub { color: var(--muted); font-size: 11px; margin-top: 1px; }
 #legend .note { margin-top: 8px; color: var(--muted); font-size: 11px; line-height: 1.4; }
 
 /* Mapbox zoom buttons, restyled dark */
